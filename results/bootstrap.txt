@@ -1,0 +1,16 @@
+sqlcmd exit: 0
+srv ver
+--- ---
+win-client Microsoft SQL Server 2025 (RTM) - 17.0.1000.7 (X64) 
+	Oct 21 2025 12:05:57 
+	Copyright (C) 2025 Microsoft Corporation
+	Standard Developer Edition (64-bit) on Windows Server 2025 Datacenter 10.0 <X64> (Build 26100: ) (Hypervisor)
+
+cu v hadr sa
+-- - ---- --
+NULL 17.0.1000.7 1 1
+TraceFlag Status Global Session
+--------- ------ ------ -------
+1800 1 1 0
+9567 1 1 0
+

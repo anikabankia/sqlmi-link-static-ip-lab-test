@@ -1,0 +1,25 @@
+Changed database context to 'master'.
+Processed 504 pages for database 'HowtoDB1', file 'HowtoDB1' on file 1.
+Processed 2 pages for database 'HowtoDB1', file 'HowtoDB1_log' on file 1.
+BACKUP DATABASE successfully processed 506 pages in 0.037 seconds (106.735 MB/sec).
+Processed 440 pages for database 'HowtoDB2', file 'HowtoDB2' on file 1.
+Processed 2 pages for database 'HowtoDB2', file 'HowtoDB2_log' on file 1.
+BACKUP DATABASE successfully processed 442 pages in 0.039 seconds (88.441 MB/sec).
+Processed 440 pages for database 'HowtoDB3', file 'HowtoDB3' on file 1.
+Processed 2 pages for database 'HowtoDB3', file 'HowtoDB3_log' on file 1.
+BACKUP DATABASE successfully processed 442 pages in 0.038 seconds (90.768 MB/sec).
+srv|v
+---|-
+win-client|17.0.1000.7
+name|state_desc
+----|----------
+database_mirroring_endpoint|STARTED
+name
+----
+AG_HowtoDB1
+AG_HowtoDB2
+AG_HowtoDB3
+ 
+-
+CERT:0x308203E43082024CA00302010202106D49A796E45BBCAB4E271EDBE81CD597300D06092A864886F70D01010B0500302E312C302A06035504031323436572746966696361746520666F722077696E2D636C69656E7420656E64706F696E74301E170D3236313232393137323832385A170D33303132333130303030303
+

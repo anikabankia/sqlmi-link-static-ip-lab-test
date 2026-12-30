@@ -1,0 +1,1292 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+  "contentVersion": "1.0.0.0",
+  "metadata": {
+    "_generator": {
+      "name": "bicep",
+      "version": "0.41.2.15936",
+      "templateHash": "16266037182195849677"
+    }
+  },
+  "parameters": {
+    "location": {
+      "type": "string",
+      "defaultValue": "[resourceGroup().location]",
+      "metadata": {
+        "description": "Azure region for all resources"
+      }
+    },
+    "adminUsername": {
+      "type": "string",
+      "metadata": {
+        "description": "Admin username for all VMs"
+      }
+    },
+    "adminPassword": {
+      "type": "securestring",
+      "metadata": {
+        "description": "Admin password for all VMs"
+      }
+    },
+    "vmSize": {
+      "type": "string",
+      "defaultValue": "Standard_D2s_v5",
+      "metadata": {
+        "description": "VM SKU for HAProxy and client VMs"
+      }
+    },
+    "lbFrontendIp": {
+      "type": "string",
+      "defaultValue": "10.0.1.10",
+      "metadata": {
+        "description": "Static frontend IP for the load balancer (must be in proxy-subnet 10.0.1.0/24)"
+      }
+    },
+    "sqlMiName": {
+      "type": "string",
+      "defaultValue": "[format('sqlmi-link-lab-{0}', uniqueString(resourceGroup().id))]",
+      "metadata": {
+        "description": "SQL Managed Instance name (must be globally unique)"
+      }
+    },
+    "entraAdminObjectId": {
+      "type": "string",
+      "defaultValue": "",
+      "metadata": {
+        "description": "Entra admin object ID for SQL MI (required in lab mode)"
+      }
+    },
+    "entraAdminLogin": {
+      "type": "string",
+      "defaultValue": "",
+      "metadata": {
+        "description": "Entra admin login (UPN) for SQL MI (required in lab mode)"
+      }
+    },
+    "tenantId": {
+      "type": "string",
+      "defaultValue": "",
+      "metadata": {
+        "description": "Tenant ID for Entra authentication (required in lab mode)"
+      }
+    },
+    "deployMode": {
+      "type": "string",
+      "defaultValue": "lab",
+      "allowedValues": [
+        "lab",
+        "existing"
+      ],
+      "metadata": {
+        "description": "Deployment mode: \"lab\" deploys the full validation environment including VNets, SQL MI, and client VMs. \"existing\" deploys only HAProxy + LB into an existing subnet pointing at an existing SQL MI."
+      }
+    },
+    "existingProxySubnetId": {
+      "type": "string",
+      "defaultValue": "",
+      "metadata": {
+        "description": "(existing mode only) Resource ID of the subnet to deploy the HAProxy VMs and LB into"
+      }
+    },
+    "existingMiFqdn": {
+      "type": "string",
+      "defaultValue": "",
+      "metadata": {
+        "description": "(existing mode only) FQDN of the existing SQL Managed Instance (e.g. mymi.abc123.database.windows.net)"
+      }
+    },
+    "existingLbFrontendIp": {
+      "type": "string",
+      "defaultValue": "",
+      "metadata": {
+        "description": "(existing mode only) An available static private IP within the existing subnet for the LB frontend"
+      }
+    },
+    "deployNatGateway": {
+      "type": "bool",
+      "defaultValue": true,
+      "metadata": {
+        "description": "Set to false when the proxy subnet already has outbound internet via Azure Firewall, on-prem routing, or another NAT solution"
+      }
+    },
+    "deployClientVm": {
+      "type": "bool",
+      "defaultValue": true,
+      "metadata": {
+        "description": "Set to false to skip deploying the test client VM (useful in existing mode when you already have a test machine)"
+      }
+    }
+  },
+  "resources": [
+    {
+      "condition": "[equals(parameters('deployMode'), 'lab')]",
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "deploy-networking",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "location": {
+            "value": "[parameters('location')]"
+          },
+          "deployNatGateway": {
+            "value": "[parameters('deployNatGateway')]"
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "_generator": {
+              "name": "bicep",
+              "version": "0.41.2.15936",
+              "templateHash": "12431690748731816451"
+            }
+          },
+          "parameters": {
+            "location": {
+              "type": "string"
+            },
+            "deployNatGateway": {
+              "type": "bool",
+              "defaultValue": true,
+              "metadata": {
+                "description": "Set to false if the subnet already has outbound internet via Azure Firewall, on-prem routing, or another NAT solution"
+              }
+            },
+            "azureVnetName": {
+              "type": "string",
+              "defaultValue": "vnet-azure"
+            },
+            "azureVnetPrefix": {
+              "type": "string",
+              "defaultValue": "10.0.0.0/16"
+            },
+            "proxySubnetName": {
+              "type": "string",
+              "defaultValue": "proxy-subnet"
+            },
+            "proxySubnetPrefix": {
+              "type": "string",
+              "defaultValue": "10.0.1.0/24"
+            },
+            "miSubnetName": {
+              "type": "string",
+              "defaultValue": "mi-subnet"
+            },
+            "miSubnetPrefix": {
+              "type": "string",
+              "defaultValue": "10.0.4.0/24"
+            },
+            "clientVnetName": {
+              "type": "string",
+              "defaultValue": "vnet-client"
+            },
+            "clientVnetPrefix": {
+              "type": "string",
+              "defaultValue": "10.1.0.0/16"
+            },
+            "clientSubnetName": {
+              "type": "string",
+              "defaultValue": "client-subnet"
+            },
+            "clientSubnetPrefix": {
+              "type": "string",
+              "defaultValue": "10.1.1.0/24"
+            }
+          },
+          "resources": [
+            {
+              "type": "Microsoft.Network/networkSecurityGroups",
+              "apiVersion": "2024-05-01",
+              "name": "nsg-proxy",
+              "location": "[parameters('location')]",
+              "properties": {
+                "securityRules": [
+                  {
+                    "name": "Allow-5022-From-Client",
+                    "properties": {
+                      "priority": 100,
+                      "direction": "Inbound",
+                      "access": "Allow",
+                      "protocol": "Tcp",
+                      "sourcePortRange": "*",
+                      "destinationPortRange": "5022",
+                      "sourceAddressPrefix": "[parameters('clientSubnetPrefix')]",
+                      "destinationAddressPrefix": "[parameters('proxySubnetPrefix')]"
+                    }
+                  },
+                  {
+                    "name": "Allow-1433-From-Client",
+                    "properties": {
+                      "priority": 105,
+                      "direction": "Inbound",
+                      "access": "Allow",
+                      "protocol": "Tcp",
+                      "sourcePortRange": "*",
+                      "destinationPortRange": "1433",
+                      "sourceAddressPrefix": "[parameters('clientSubnetPrefix')]",
+                      "destinationAddressPrefix": "[parameters('proxySubnetPrefix')]"
+                    }
+                  },
+                  {
+                    "name": "Allow-5022-From-LB",
+                    "properties": {
+                      "priority": 110,
+                      "direction": "Inbound",
+                      "access": "Allow",
+                      "protocol": "Tcp",
+                      "sourcePortRange": "*",
+                      "destinationPortRange": "5022",
+                      "sourceAddressPrefix": "AzureLoadBalancer",
+                      "destinationAddressPrefix": "[parameters('proxySubnetPrefix')]"
+                    }
+                  },
+                  {
+                    "name": "Allow-1433-From-LB",
+                    "properties": {
+                      "priority": 115,
+                      "direction": "Inbound",
+                      "access": "Allow",
+                      "protocol": "Tcp",
+                      "sourcePortRange": "*",
+                      "destinationPortRange": "1433",
+                      "sourceAddressPrefix": "AzureLoadBalancer",
+                      "destinationAddressPrefix": "[parameters('proxySubnetPrefix')]"
+                    }
+                  },
+                  {
+                    "name": "Allow-Redirect-From-Client",
+                    "properties": {
+                      "priority": 120,
+                      "direction": "Inbound",
+                      "access": "Allow",
+                      "protocol": "Tcp",
+                      "sourcePortRange": "*",
+                      "destinationPortRange": "11000-11999",
+                      "sourceAddressPrefix": "[parameters('clientSubnetPrefix')]",
+                      "destinationAddressPrefix": "[parameters('proxySubnetPrefix')]"
+                    }
+                  },
+                  {
+                    "name": "Allow-Redirect-From-LB",
+                    "properties": {
+                      "priority": 125,
+                      "direction": "Inbound",
+                      "access": "Allow",
+                      "protocol": "Tcp",
+                      "sourcePortRange": "*",
+                      "destinationPortRange": "11000-11999",
+                      "sourceAddressPrefix": "AzureLoadBalancer",
+                      "destinationAddressPrefix": "[parameters('proxySubnetPrefix')]"
+                    }
+                  },
+                  {
+                    "name": "Allow-Stats-From-Client",
+                    "properties": {
+                      "priority": 150,
+                      "direction": "Inbound",
+                      "access": "Allow",
+                      "protocol": "Tcp",
+                      "sourcePortRange": "*",
+                      "destinationPortRange": "8404",
+                      "sourceAddressPrefix": "[parameters('clientSubnetPrefix')]",
+                      "destinationAddressPrefix": "[parameters('proxySubnetPrefix')]"
+                    }
+                  },
+                  {
+                    "name": "Allow-SSH-Inbound",
+                    "properties": {
+                      "priority": 200,
+                      "direction": "Inbound",
+                      "access": "Allow",
+                      "protocol": "Tcp",
+                      "sourcePortRange": "*",
+                      "destinationPortRange": "22",
+                      "sourceAddressPrefix": "*",
+                      "destinationAddressPrefix": "*"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "type": "Microsoft.Network/networkSecurityGroups",
+              "apiVersion": "2024-05-01",
+              "name": "nsg-client",
+              "location": "[parameters('location')]",
+              "properties": {
+                "securityRules": [
+                  {
+                    "name": "Allow-SSH-Inbound",
+                    "properties": {
+                      "priority": 200,
+                      "direction": "Inbound",
+                      "access": "Allow",
+                      "protocol": "Tcp",
+                      "sourcePortRange": "*",
+                      "destinationPortRange": "22",
+                      "sourceAddressPrefix": "*",
+                      "destinationAddressPrefix": "*"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "type": "Microsoft.Network/networkSecurityGroups",
+              "apiVersion": "2024-05-01",
+              "name": "nsg-mi",
+              "location": "[parameters('location')]",
+              "properties": {
+                "securityRules": [
+                  {
+                    "name": "Allow-5022-From-Proxy",
+                    "properties": {
+                      "priority": 100,
+                      "direction": "Inbound",
+                      "access": "Allow",
+                      "protocol": "Tcp",
+                      "sourcePortRange": "*",
+                      "destinationPortRange": "5022",
+                      "sourceAddressPrefix": "[parameters('proxySubnetPrefix')]",
+                      "destinationAddressPrefix": "[parameters('miSubnetPrefix')]"
+                    }
+                  },
+                  {
+                    "name": "Allow-1433-From-Proxy",
+                    "properties": {
+                      "priority": 105,
+                      "direction": "Inbound",
+                      "access": "Allow",
+                      "protocol": "Tcp",
+                      "sourcePortRange": "*",
+                      "destinationPortRange": "1433",
+                      "sourceAddressPrefix": "[parameters('proxySubnetPrefix')]",
+                      "destinationAddressPrefix": "[parameters('miSubnetPrefix')]"
+                    }
+                  },
+                  {
+                    "name": "Allow-Redirect-From-Proxy",
+                    "properties": {
+                      "priority": 107,
+                      "direction": "Inbound",
+                      "access": "Allow",
+                      "protocol": "Tcp",
+                      "sourcePortRange": "*",
+                      "destinationPortRange": "11000-11999",
+                      "sourceAddressPrefix": "[parameters('proxySubnetPrefix')]",
+                      "destinationAddressPrefix": "[parameters('miSubnetPrefix')]"
+                    }
+                  },
+                  {
+                    "name": "Allow-Management-Inbound",
+                    "properties": {
+                      "priority": 110,
+                      "direction": "Inbound",
+                      "access": "Allow",
+                      "protocol": "Tcp",
+                      "sourcePortRange": "*",
+                      "destinationPortRange": "9000-9999",
+                      "sourceAddressPrefix": "SqlManagement",
+                      "destinationAddressPrefix": "[parameters('miSubnetPrefix')]"
+                    }
+                  },
+                  {
+                    "name": "Allow-HealthProbe-Inbound",
+                    "properties": {
+                      "priority": 120,
+                      "direction": "Inbound",
+                      "access": "Allow",
+                      "protocol": "*",
+                      "sourcePortRange": "*",
+                      "destinationPortRange": "*",
+                      "sourceAddressPrefix": "AzureLoadBalancer",
+                      "destinationAddressPrefix": "[parameters('miSubnetPrefix')]"
+                    }
+                  },
+                  {
+                    "name": "Allow-MI-Internal-Inbound",
+                    "properties": {
+                      "priority": 130,
+                      "direction": "Inbound",
+                      "access": "Allow",
+                      "protocol": "*",
+                      "sourcePortRange": "*",
+                      "destinationPortRange": "*",
+                      "sourceAddressPrefix": "[parameters('miSubnetPrefix')]",
+                      "destinationAddressPrefix": "[parameters('miSubnetPrefix')]"
+                    }
+                  },
+                  {
+                    "name": "Allow-MI-Outbound",
+                    "properties": {
+                      "priority": 100,
+                      "direction": "Outbound",
+                      "access": "Allow",
+                      "protocol": "*",
+                      "sourcePortRange": "*",
+                      "destinationPortRange": "*",
+                      "sourceAddressPrefix": "[parameters('miSubnetPrefix')]",
+                      "destinationAddressPrefix": "*"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "condition": "[parameters('deployNatGateway')]",
+              "type": "Microsoft.Network/publicIPAddresses",
+              "apiVersion": "2024-05-01",
+              "name": "pip-natgw",
+              "location": "[parameters('location')]",
+              "sku": {
+                "name": "Standard"
+              },
+              "properties": {
+                "publicIPAllocationMethod": "Static"
+              }
+            },
+            {
+              "condition": "[parameters('deployNatGateway')]",
+              "type": "Microsoft.Network/natGateways",
+              "apiVersion": "2024-05-01",
+              "name": "natgw-lab",
+              "location": "[parameters('location')]",
+              "sku": {
+                "name": "Standard"
+              },
+              "properties": {
+                "publicIpAddresses": [
+                  {
+                    "id": "[resourceId('Microsoft.Network/publicIPAddresses', 'pip-natgw')]"
+                  }
+                ],
+                "idleTimeoutInMinutes": 4
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.Network/publicIPAddresses', 'pip-natgw')]"
+              ]
+            },
+            {
+              "type": "Microsoft.Network/routeTables",
+              "apiVersion": "2024-05-01",
+              "name": "rt-mi-subnet",
+              "location": "[parameters('location')]",
+              "properties": {
+                "disableBgpRoutePropagation": false,
+                "routes": [
+                  {
+                    "name": "mi-subnet-to-vnetlocal",
+                    "properties": {
+                      "addressPrefix": "[parameters('miSubnetPrefix')]",
+                      "nextHopType": "VnetLocal"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "type": "Microsoft.Network/virtualNetworks",
+              "apiVersion": "2024-05-01",
+              "name": "[parameters('azureVnetName')]",
+              "location": "[parameters('location')]",
+              "properties": {
+                "addressSpace": {
+                  "addressPrefixes": [
+                    "[parameters('azureVnetPrefix')]"
+                  ]
+                },
+                "subnets": [
+                  {
+                    "name": "[parameters('proxySubnetName')]",
+                    "properties": {
+                      "addressPrefix": "[parameters('proxySubnetPrefix')]",
+                      "networkSecurityGroup": {
+                        "id": "[resourceId('Microsoft.Network/networkSecurityGroups', 'nsg-proxy')]"
+                      },
+                      "natGateway": "[if(parameters('deployNatGateway'), createObject('id', resourceId('Microsoft.Network/natGateways', 'natgw-lab')), null())]"
+                    }
+                  },
+                  {
+                    "name": "[parameters('miSubnetName')]",
+                    "properties": {
+                      "addressPrefix": "[parameters('miSubnetPrefix')]",
+                      "networkSecurityGroup": {
+                        "id": "[resourceId('Microsoft.Network/networkSecurityGroups', 'nsg-mi')]"
+                      },
+                      "routeTable": {
+                        "id": "[resourceId('Microsoft.Network/routeTables', 'rt-mi-subnet')]"
+                      },
+                      "delegations": [
+                        {
+                          "name": "managedInstanceDelegation",
+                          "properties": {
+                            "serviceName": "Microsoft.Sql/managedInstances"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.Network/natGateways', 'natgw-lab')]",
+                "[resourceId('Microsoft.Network/networkSecurityGroups', 'nsg-mi')]",
+                "[resourceId('Microsoft.Network/networkSecurityGroups', 'nsg-proxy')]",
+                "[resourceId('Microsoft.Network/routeTables', 'rt-mi-subnet')]"
+              ]
+            },
+            {
+              "type": "Microsoft.Network/virtualNetworks",
+              "apiVersion": "2024-05-01",
+              "name": "[parameters('clientVnetName')]",
+              "location": "[parameters('location')]",
+              "properties": {
+                "addressSpace": {
+                  "addressPrefixes": [
+                    "[parameters('clientVnetPrefix')]"
+                  ]
+                },
+                "subnets": [
+                  {
+                    "name": "[parameters('clientSubnetName')]",
+                    "properties": {
+                      "addressPrefix": "[parameters('clientSubnetPrefix')]",
+                      "networkSecurityGroup": {
+                        "id": "[resourceId('Microsoft.Network/networkSecurityGroups', 'nsg-client')]"
+                      },
+                      "defaultOutboundAccess": true
+                    }
+                  }
+                ]
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.Network/networkSecurityGroups', 'nsg-client')]"
+              ]
+            },
+            {
+              "type": "Microsoft.Network/virtualNetworks/virtualNetworkPeerings",
+              "apiVersion": "2024-05-01",
+              "name": "[format('{0}/{1}', parameters('azureVnetName'), 'peer-azure-to-client')]",
+              "properties": {
+                "remoteVirtualNetwork": {
+                  "id": "[resourceId('Microsoft.Network/virtualNetworks', parameters('clientVnetName'))]"
+                },
+                "allowVirtualNetworkAccess": true,
+                "allowForwardedTraffic": true,
+                "allowGatewayTransit": false,
+                "useRemoteGateways": false
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.Network/virtualNetworks', parameters('azureVnetName'))]",
+                "[resourceId('Microsoft.Network/virtualNetworks', parameters('clientVnetName'))]"
+              ]
+            },
+            {
+              "type": "Microsoft.Network/virtualNetworks/virtualNetworkPeerings",
+              "apiVersion": "2024-05-01",
+              "name": "[format('{0}/{1}', parameters('clientVnetName'), 'peer-client-to-azure')]",
+              "properties": {
+                "remoteVirtualNetwork": {
+                  "id": "[resourceId('Microsoft.Network/virtualNetworks', parameters('azureVnetName'))]"
+                },
+                "allowVirtualNetworkAccess": true,
+                "allowForwardedTraffic": true,
+                "allowGatewayTransit": false,
+                "useRemoteGateways": false
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.Network/virtualNetworks', parameters('azureVnetName'))]",
+                "[resourceId('Microsoft.Network/virtualNetworks', parameters('clientVnetName'))]"
+              ]
+            }
+          ],
+          "outputs": {
+            "azureVnetId": {
+              "type": "string",
+              "value": "[resourceId('Microsoft.Network/virtualNetworks', parameters('azureVnetName'))]"
+            },
+            "azureVnetName": {
+              "type": "string",
+              "value": "[parameters('azureVnetName')]"
+            },
+            "clientVnetId": {
+              "type": "string",
+              "value": "[resourceId('Microsoft.Network/virtualNetworks', parameters('clientVnetName'))]"
+            },
+            "clientVnetName": {
+              "type": "string",
+              "value": "[parameters('clientVnetName')]"
+            },
+            "proxySubnetId": {
+              "type": "string",
+              "value": "[reference(resourceId('Microsoft.Network/virtualNetworks', parameters('azureVnetName')), '2024-05-01').subnets[0].id]"
+            },
+            "miSubnetId": {
+              "type": "string",
+              "value": "[reference(resourceId('Microsoft.Network/virtualNetworks', parameters('azureVnetName')), '2024-05-01').subnets[1].id]"
+            },
+            "clientSubnetId": {
+              "type": "string",
+              "value": "[reference(resourceId('Microsoft.Network/virtualNetworks', parameters('clientVnetName')), '2024-05-01').subnets[0].id]"
+            }
+          }
+        }
+      }
+    },
+    {
+      "condition": "[equals(parameters('deployMode'), 'lab')]",
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "deploy-sql-mi",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "location": {
+            "value": "[parameters('location')]"
+          },
+          "miSubnetId": {
+            "value": "[reference(resourceId('Microsoft.Resources/deployments', 'deploy-networking'), '2025-04-01').outputs.miSubnetId.value]"
+          },
+          "miName": {
+            "value": "[parameters('sqlMiName')]"
+          },
+          "adminLogin": {
+            "value": "[parameters('adminUsername')]"
+          },
+          "adminPassword": {
+            "value": "[parameters('adminPassword')]"
+          },
+          "entraAdminObjectId": {
+            "value": "[parameters('entraAdminObjectId')]"
+          },
+          "entraAdminLogin": {
+            "value": "[parameters('entraAdminLogin')]"
+          },
+          "tenantId": {
+            "value": "[parameters('tenantId')]"
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "_generator": {
+              "name": "bicep",
+              "version": "0.41.2.15936",
+              "templateHash": "8987192711455844257"
+            }
+          },
+          "parameters": {
+            "location": {
+              "type": "string"
+            },
+            "miSubnetId": {
+              "type": "string"
+            },
+            "miName": {
+              "type": "string",
+              "metadata": {
+                "description": "SQL MI instance name (must be globally unique)"
+              }
+            },
+            "adminLogin": {
+              "type": "string",
+              "metadata": {
+                "description": "SQL MI SQL admin username (required by ARM but Entra-only auth is enforced)"
+              }
+            },
+            "adminPassword": {
+              "type": "securestring",
+              "metadata": {
+                "description": "SQL MI SQL admin password"
+              }
+            },
+            "entraAdminObjectId": {
+              "type": "string",
+              "metadata": {
+                "description": "Entra admin object ID (user or group)"
+              }
+            },
+            "entraAdminLogin": {
+              "type": "string",
+              "metadata": {
+                "description": "Entra admin login (UPN or group name)"
+              }
+            },
+            "tenantId": {
+              "type": "string",
+              "metadata": {
+                "description": "Tenant ID for Entra authentication"
+              }
+            }
+          },
+          "resources": [
+            {
+              "type": "Microsoft.Sql/managedInstances",
+              "apiVersion": "2025-01-01",
+              "name": "[parameters('miName')]",
+              "location": "[parameters('location')]",
+              "identity": {
+                "type": "SystemAssigned"
+              },
+              "sku": {
+                "name": "GP_Gen5",
+                "tier": "GeneralPurpose",
+                "family": "Gen5",
+                "capacity": 4
+              },
+              "properties": {
+                "administratorLogin": "[parameters('adminLogin')]",
+                "administratorLoginPassword": "[parameters('adminPassword')]",
+                "administrators": {
+                  "administratorType": "ActiveDirectory",
+                  "azureADOnlyAuthentication": true,
+                  "login": "[parameters('entraAdminLogin')]",
+                  "principalType": "User",
+                  "sid": "[parameters('entraAdminObjectId')]",
+                  "tenantId": "[parameters('tenantId')]"
+                },
+                "subnetId": "[parameters('miSubnetId')]",
+                "storageSizeInGB": 64,
+                "vCores": 4,
+                "licenseType": "LicenseIncluded",
+                "pricingModel": "Freemium",
+                "publicDataEndpointEnabled": false,
+                "zoneRedundant": false,
+                "databaseFormat": "SQLServer2025"
+              }
+            }
+          ],
+          "outputs": {
+            "miId": {
+              "type": "string",
+              "value": "[resourceId('Microsoft.Sql/managedInstances', parameters('miName'))]"
+            },
+            "miName": {
+              "type": "string",
+              "value": "[parameters('miName')]"
+            },
+            "miFqdn": {
+              "type": "string",
+              "value": "[reference(resourceId('Microsoft.Sql/managedInstances', parameters('miName')), '2025-01-01').fullyQualifiedDomainName]"
+            }
+          }
+        }
+      },
+      "dependsOn": [
+        "[resourceId('Microsoft.Resources/deployments', 'deploy-networking')]"
+      ]
+    },
+    {
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "deploy-load-balancer",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "location": {
+            "value": "[parameters('location')]"
+          },
+          "proxySubnetId": "[if(equals(parameters('deployMode'), 'lab'), createObject('value', reference(resourceId('Microsoft.Resources/deployments', 'deploy-networking'), '2025-04-01').outputs.proxySubnetId.value), createObject('value', parameters('existingProxySubnetId')))]",
+          "frontendIp": "[if(equals(parameters('deployMode'), 'lab'), createObject('value', parameters('lbFrontendIp')), createObject('value', parameters('existingLbFrontendIp')))]"
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "_generator": {
+              "name": "bicep",
+              "version": "0.41.2.15936",
+              "templateHash": "11692124926408747630"
+            }
+          },
+          "parameters": {
+            "location": {
+              "type": "string"
+            },
+            "proxySubnetId": {
+              "type": "string"
+            },
+            "frontendIp": {
+              "type": "string",
+              "defaultValue": "10.0.1.10"
+            }
+          },
+          "resources": [
+            {
+              "type": "Microsoft.Network/loadBalancers",
+              "apiVersion": "2024-05-01",
+              "name": "lb-sqlmi-proxy",
+              "location": "[parameters('location')]",
+              "sku": {
+                "name": "Standard"
+              },
+              "properties": {
+                "frontendIPConfigurations": [
+                  {
+                    "name": "fe-static-ip",
+                    "properties": {
+                      "privateIPAddress": "[parameters('frontendIp')]",
+                      "privateIPAllocationMethod": "Static",
+                      "subnet": {
+                        "id": "[parameters('proxySubnetId')]"
+                      }
+                    }
+                  }
+                ],
+                "backendAddressPools": [
+                  {
+                    "name": "be-haproxy"
+                  }
+                ],
+                "probes": [
+                  {
+                    "name": "probe-tcp-5022",
+                    "properties": {
+                      "protocol": "Tcp",
+                      "port": 5022,
+                      "intervalInSeconds": 15,
+                      "numberOfProbes": 2,
+                      "probeThreshold": 1
+                    }
+                  }
+                ],
+                "loadBalancingRules": [
+                  {
+                    "name": "rule-ha-ports",
+                    "properties": {
+                      "frontendIPConfiguration": {
+                        "id": "[resourceId('Microsoft.Network/loadBalancers/frontendIPConfigurations', 'lb-sqlmi-proxy', 'fe-static-ip')]"
+                      },
+                      "backendAddressPool": {
+                        "id": "[resourceId('Microsoft.Network/loadBalancers/backendAddressPools', 'lb-sqlmi-proxy', 'be-haproxy')]"
+                      },
+                      "probe": {
+                        "id": "[resourceId('Microsoft.Network/loadBalancers/probes', 'lb-sqlmi-proxy', 'probe-tcp-5022')]"
+                      },
+                      "protocol": "All",
+                      "frontendPort": 0,
+                      "backendPort": 0,
+                      "enableFloatingIP": false,
+                      "idleTimeoutInMinutes": 30,
+                      "loadDistribution": "Default",
+                      "enableTcpReset": true
+                    }
+                  }
+                ]
+              }
+            }
+          ],
+          "outputs": {
+            "lbName": {
+              "type": "string",
+              "value": "lb-sqlmi-proxy"
+            },
+            "frontendStaticIp": {
+              "type": "string",
+              "value": "[parameters('frontendIp')]"
+            },
+            "lbId": {
+              "type": "string",
+              "value": "[resourceId('Microsoft.Network/loadBalancers', 'lb-sqlmi-proxy')]"
+            },
+            "backendPoolId": {
+              "type": "string",
+              "value": "[reference(resourceId('Microsoft.Network/loadBalancers', 'lb-sqlmi-proxy'), '2024-05-01').backendAddressPools[0].id]"
+            }
+          }
+        }
+      },
+      "dependsOn": [
+        "[resourceId('Microsoft.Resources/deployments', 'deploy-networking')]"
+      ]
+    },
+    {
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "deploy-proxy-vm",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "location": {
+            "value": "[parameters('location')]"
+          },
+          "proxySubnetId": "[if(equals(parameters('deployMode'), 'lab'), createObject('value', reference(resourceId('Microsoft.Resources/deployments', 'deploy-networking'), '2025-04-01').outputs.proxySubnetId.value), createObject('value', parameters('existingProxySubnetId')))]",
+          "adminUsername": {
+            "value": "[parameters('adminUsername')]"
+          },
+          "adminPasswordOrKey": {
+            "value": "[parameters('adminPassword')]"
+          },
+          "authenticationType": {
+            "value": "password"
+          },
+          "vmSize": {
+            "value": "[parameters('vmSize')]"
+          },
+          "instanceCount": {
+            "value": 2
+          },
+          "sqlmiFqdn": "[if(equals(parameters('deployMode'), 'lab'), createObject('value', reference(resourceId('Microsoft.Resources/deployments', 'deploy-sql-mi'), '2025-04-01').outputs.miFqdn.value), createObject('value', parameters('existingMiFqdn')))]",
+          "lbBackendPoolId": {
+            "value": "[reference(resourceId('Microsoft.Resources/deployments', 'deploy-load-balancer'), '2025-04-01').outputs.backendPoolId.value]"
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "_generator": {
+              "name": "bicep",
+              "version": "0.41.2.15936",
+              "templateHash": "611489310611741610"
+            }
+          },
+          "parameters": {
+            "location": {
+              "type": "string"
+            },
+            "proxySubnetId": {
+              "type": "string"
+            },
+            "adminUsername": {
+              "type": "string"
+            },
+            "adminPasswordOrKey": {
+              "type": "securestring"
+            },
+            "sqlmiFqdn": {
+              "type": "string"
+            },
+            "lbBackendPoolId": {
+              "type": "string",
+              "defaultValue": ""
+            },
+            "authenticationType": {
+              "type": "string",
+              "defaultValue": "password",
+              "allowedValues": [
+                "password",
+                "sshPublicKey"
+              ]
+            },
+            "instanceCount": {
+              "type": "int",
+              "defaultValue": 2,
+              "minValue": 1,
+              "maxValue": 4,
+              "metadata": {
+                "description": "Number of HAProxy VMs to deploy (2 = active/active behind LB)"
+              }
+            },
+            "vmSize": {
+              "type": "string",
+              "defaultValue": "Standard_B1s"
+            }
+          },
+          "variables": {
+            "cloudInitScript": "#cloud-config\r\npackage_update: true\r\npackages:\r\n  - haproxy\r\nwrite_files:\r\n  - path: /etc/haproxy/haproxy.cfg\r\n    content: |\r\n      global\r\n          log /dev/log local0\r\n          maxconn 4096\r\n          stats socket /run/haproxy/admin.sock mode 660 level admin\r\n\r\n      defaults\r\n          log     global\r\n          mode    tcp\r\n          timeout connect 10s\r\n          timeout client  1h\r\n          timeout server  1h\r\n\r\n      resolvers azure\r\n          nameserver dns1 168.63.129.16:53\r\n          resolve_retries 3\r\n          timeout resolve 1s\r\n          hold valid 10s\r\n\r\n      # --- MI Link (database mirroring) ---\r\n      frontend sqlmi_link_frontend\r\n          bind *:5022\r\n          default_backend sqlmi_link_backend\r\n\r\n      backend sqlmi_link_backend\r\n          server sqlmi-link __SQLMI_FQDN__:5022 check resolvers azure resolve-prefer ipv4\r\n\r\n      # --- SQL client connections (TDS) ---\r\n      frontend sqlmi_tds_frontend\r\n          bind *:1433\r\n          default_backend sqlmi_tds_backend\r\n\r\n      backend sqlmi_tds_backend\r\n          server sqlmi-tds __SQLMI_FQDN__:1433 check resolvers azure resolve-prefer ipv4\r\n\r\n      # --- MI redirect ports (connection policy = Redirect) ---\r\n      # Client connects on a specific port in 11000-11999; HAProxy\r\n      # forwards to the same port on MI. Uses 'port 0' so the backend\r\n      # connects on the same port the frontend received.\r\n      frontend sqlmi_redirect_frontend\r\n          bind *:11000-11999\r\n          default_backend sqlmi_redirect_backend\r\n\r\n      backend sqlmi_redirect_backend\r\n          server sqlmi-redir __SQLMI_FQDN__ resolvers azure resolve-prefer ipv4\r\n\r\n      # --- Stats dashboard (internal only, port 8404) ---\r\n      listen stats\r\n          bind *:8404\r\n          mode http\r\n          stats enable\r\n          stats uri /stats\r\n          stats refresh 5s\r\n          stats show-legends\r\n          stats show-node\r\nruncmd:\r\n  - systemctl enable haproxy\r\n  - systemctl restart haproxy\r\n",
+            "cloudInitFinal": "[replace(variables('cloudInitScript'), '__SQLMI_FQDN__', parameters('sqlmiFqdn'))]",
+            "linuxConfiguration": "[if(equals(parameters('authenticationType'), 'sshPublicKey'), createObject('disablePasswordAuthentication', true(), 'ssh', createObject('publicKeys', createArray(createObject('path', format('/home/{0}/.ssh/authorized_keys', parameters('adminUsername')), 'keyData', parameters('adminPasswordOrKey'))))), null())]",
+            "lbBackendPools": "[if(empty(parameters('lbBackendPoolId')), createArray(), createArray(createObject('id', parameters('lbBackendPoolId'))))]"
+          },
+          "resources": [
+            {
+              "copy": {
+                "name": "nic",
+                "count": "[length(range(0, parameters('instanceCount')))]"
+              },
+              "type": "Microsoft.Network/networkInterfaces",
+              "apiVersion": "2024-05-01",
+              "name": "[format('nic-vm-haproxy-{0}', add(range(0, parameters('instanceCount'))[copyIndex()], 1))]",
+              "location": "[parameters('location')]",
+              "properties": {
+                "enableIPForwarding": true,
+                "ipConfigurations": [
+                  {
+                    "name": "ipconfig1",
+                    "properties": {
+                      "privateIPAllocationMethod": "Dynamic",
+                      "subnet": {
+                        "id": "[parameters('proxySubnetId')]"
+                      },
+                      "loadBalancerBackendAddressPools": "[variables('lbBackendPools')]"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "copy": {
+                "name": "vm",
+                "count": "[length(range(0, parameters('instanceCount')))]"
+              },
+              "type": "Microsoft.Compute/virtualMachines",
+              "apiVersion": "2024-07-01",
+              "name": "[format('vm-haproxy-{0}', add(range(0, parameters('instanceCount'))[copyIndex()], 1))]",
+              "location": "[parameters('location')]",
+              "properties": {
+                "hardwareProfile": {
+                  "vmSize": "[parameters('vmSize')]"
+                },
+                "osProfile": {
+                  "computerName": "[format('vm-haproxy-{0}', add(range(0, parameters('instanceCount'))[copyIndex()], 1))]",
+                  "adminUsername": "[parameters('adminUsername')]",
+                  "adminPassword": "[if(equals(parameters('authenticationType'), 'password'), parameters('adminPasswordOrKey'), null())]",
+                  "linuxConfiguration": "[variables('linuxConfiguration')]",
+                  "customData": "[base64(variables('cloudInitFinal'))]"
+                },
+                "storageProfile": {
+                  "imageReference": {
+                    "publisher": "Canonical",
+                    "offer": "0001-com-ubuntu-server-jammy",
+                    "sku": "22_04-lts-gen2",
+                    "version": "latest"
+                  },
+                  "osDisk": {
+                    "createOption": "FromImage",
+                    "managedDisk": {
+                      "storageAccountType": "Standard_LRS"
+                    }
+                  }
+                },
+                "networkProfile": {
+                  "networkInterfaces": [
+                    {
+                      "id": "[resourceId('Microsoft.Network/networkInterfaces', format('nic-vm-haproxy-{0}', add(range(0, parameters('instanceCount'))[range(0, parameters('instanceCount'))[copyIndex()]], 1)))]"
+                    }
+                  ]
+                }
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.Network/networkInterfaces', format('nic-vm-haproxy-{0}', add(range(0, parameters('instanceCount'))[range(0, parameters('instanceCount'))[copyIndex()]], 1)))]"
+              ]
+            }
+          ],
+          "outputs": {
+            "vmNames": {
+              "type": "array",
+              "copy": {
+                "count": "[length(range(0, parameters('instanceCount')))]",
+                "input": "[format('vm-haproxy-{0}', add(range(0, parameters('instanceCount'))[range(0, parameters('instanceCount'))[copyIndex()]], 1))]"
+              }
+            },
+            "privateIps": {
+              "type": "array",
+              "copy": {
+                "count": "[length(range(0, parameters('instanceCount')))]",
+                "input": "[reference(resourceId('Microsoft.Network/networkInterfaces', format('nic-vm-haproxy-{0}', add(range(0, parameters('instanceCount'))[range(0, parameters('instanceCount'))[copyIndex()]], 1))), '2024-05-01').ipConfigurations[0].properties.privateIPAddress]"
+              }
+            }
+          }
+        }
+      },
+      "dependsOn": [
+        "[resourceId('Microsoft.Resources/deployments', 'deploy-load-balancer')]",
+        "[resourceId('Microsoft.Resources/deployments', 'deploy-networking')]",
+        "[resourceId('Microsoft.Resources/deployments', 'deploy-sql-mi')]"
+      ]
+    },
+    {
+      "condition": "[parameters('deployClientVm')]",
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "deploy-client-vm",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "location": {
+            "value": "[parameters('location')]"
+          },
+          "clientSubnetId": "[if(equals(parameters('deployMode'), 'lab'), createObject('value', reference(resourceId('Microsoft.Resources/deployments', 'deploy-networking'), '2025-04-01').outputs.clientSubnetId.value), createObject('value', parameters('existingProxySubnetId')))]",
+          "adminUsername": {
+            "value": "[parameters('adminUsername')]"
+          },
+          "adminPasswordOrKey": {
+            "value": "[parameters('adminPassword')]"
+          },
+          "authenticationType": {
+            "value": "password"
+          },
+          "vmSize": {
+            "value": "[parameters('vmSize')]"
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "_generator": {
+              "name": "bicep",
+              "version": "0.41.2.15936",
+              "templateHash": "1502023175067147810"
+            }
+          },
+          "parameters": {
+            "location": {
+              "type": "string"
+            },
+            "clientSubnetId": {
+              "type": "string"
+            },
+            "adminUsername": {
+              "type": "string"
+            },
+            "adminPasswordOrKey": {
+              "type": "securestring"
+            },
+            "authenticationType": {
+              "type": "string",
+              "defaultValue": "password",
+              "allowedValues": [
+                "password",
+                "sshPublicKey"
+              ]
+            },
+            "vmSize": {
+              "type": "string",
+              "defaultValue": "Standard_B1s"
+            }
+          },
+          "variables": {
+            "cloudInitScript": "#cloud-config\r\npackage_update: true\r\npackages:\r\n  - netcat-openbsd\r\n",
+            "linuxConfiguration": "[if(equals(parameters('authenticationType'), 'sshPublicKey'), createObject('disablePasswordAuthentication', true(), 'ssh', createObject('publicKeys', createArray(createObject('path', format('/home/{0}/.ssh/authorized_keys', parameters('adminUsername')), 'keyData', parameters('adminPasswordOrKey'))))), null())]"
+          },
+          "resources": [
+            {
+              "type": "Microsoft.Network/publicIPAddresses",
+              "apiVersion": "2024-05-01",
+              "name": "pip-vm-client",
+              "location": "[parameters('location')]",
+              "sku": {
+                "name": "Standard"
+              },
+              "properties": {
+                "publicIPAllocationMethod": "Static"
+              }
+            },
+            {
+              "type": "Microsoft.Network/networkInterfaces",
+              "apiVersion": "2024-05-01",
+              "name": "nic-vm-client",
+              "location": "[parameters('location')]",
+              "properties": {
+                "ipConfigurations": [
+                  {
+                    "name": "ipconfig1",
+                    "properties": {
+                      "privateIPAllocationMethod": "Dynamic",
+                      "subnet": {
+                        "id": "[parameters('clientSubnetId')]"
+                      },
+                      "publicIPAddress": {
+                        "id": "[resourceId('Microsoft.Network/publicIPAddresses', 'pip-vm-client')]"
+                      }
+                    }
+                  }
+                ]
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.Network/publicIPAddresses', 'pip-vm-client')]"
+              ]
+            },
+            {
+              "type": "Microsoft.Compute/virtualMachines",
+              "apiVersion": "2024-07-01",
+              "name": "vm-client",
+              "location": "[parameters('location')]",
+              "properties": {
+                "hardwareProfile": {
+                  "vmSize": "[parameters('vmSize')]"
+                },
+                "osProfile": {
+                  "computerName": "vm-client",
+                  "adminUsername": "[parameters('adminUsername')]",
+                  "adminPassword": "[if(equals(parameters('authenticationType'), 'password'), parameters('adminPasswordOrKey'), null())]",
+                  "linuxConfiguration": "[variables('linuxConfiguration')]",
+                  "customData": "[base64(variables('cloudInitScript'))]"
+                },
+                "storageProfile": {
+                  "imageReference": {
+                    "publisher": "Canonical",
+                    "offer": "0001-com-ubuntu-server-jammy",
+                    "sku": "22_04-lts-gen2",
+                    "version": "latest"
+                  },
+                  "osDisk": {
+                    "createOption": "FromImage",
+                    "managedDisk": {
+                      "storageAccountType": "Standard_LRS"
+                    }
+                  }
+                },
+                "networkProfile": {
+                  "networkInterfaces": [
+                    {
+                      "id": "[resourceId('Microsoft.Network/networkInterfaces', 'nic-vm-client')]"
+                    }
+                  ]
+                }
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.Network/networkInterfaces', 'nic-vm-client')]"
+              ]
+            }
+          ],
+          "outputs": {
+            "vmName": {
+              "type": "string",
+              "value": "vm-client"
+            },
+            "publicIp": {
+              "type": "string",
+              "value": "[reference(resourceId('Microsoft.Network/publicIPAddresses', 'pip-vm-client'), '2024-05-01').ipAddress]"
+            },
+            "privateIp": {
+              "type": "string",
+              "value": "[reference(resourceId('Microsoft.Network/networkInterfaces', 'nic-vm-client'), '2024-05-01').ipConfigurations[0].properties.privateIPAddress]"
+            }
+          }
+        }
+      },
+      "dependsOn": [
+        "[resourceId('Microsoft.Resources/deployments', 'deploy-networking')]"
+      ]
+    }
+  ],
+  "outputs": {
+    "lbStaticIp": {
+      "type": "string",
+      "value": "[reference(resourceId('Microsoft.Resources/deployments', 'deploy-load-balancer'), '2025-04-01').outputs.frontendStaticIp.value]"
+    },
+    "clientPublicIp": {
+      "type": "string",
+      "value": "[if(parameters('deployClientVm'), reference(resourceId('Microsoft.Resources/deployments', 'deploy-client-vm'), '2025-04-01').outputs.publicIp.value, '')]"
+    },
+    "sqlmiFqdn": {
+      "type": "string",
+      "value": "[if(equals(parameters('deployMode'), 'lab'), reference(resourceId('Microsoft.Resources/deployments', 'deploy-sql-mi'), '2025-04-01').outputs.miFqdn.value, parameters('existingMiFqdn'))]"
+    },
+    "sqlmiName": {
+      "type": "string",
+      "value": "[if(equals(parameters('deployMode'), 'lab'), reference(resourceId('Microsoft.Resources/deployments', 'deploy-sql-mi'), '2025-04-01').outputs.miName.value, 'N/A - existing mode')]"
+    }
+  }
+}

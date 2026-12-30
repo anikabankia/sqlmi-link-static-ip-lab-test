@@ -1,0 +1,1 @@
+SET NOCOUNT ON; DECLARE @c varchar(max)=CONVERT(varchar(max),CERTENCODED(CERT_ID(N'Cert_win_client_endpoint')),1),@i int=0; WHILE @i*200<LEN(@c) BEGIN PRINT 'C'+RIGHT('00'+CAST(@i AS varchar(3)),3)+':'+SUBSTRING(@c,@i*200+1,200); SET @i+=1; END

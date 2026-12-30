@@ -1,0 +1,5 @@
+distinct connections seen in 60s:
+in  10.0.4.13:* Established                   1
+out 10.0.1.10:5022 SynSent                    2
+out 10.0.4.13:11002 Established               3
+

@@ -1,0 +1,2 @@
+200	Allow-SSH-Inbound	Inbound	Allow
+150	test-deny-direct-to-mi	Outbound	Deny

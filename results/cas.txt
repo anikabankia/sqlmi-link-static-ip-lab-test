@@ -1,0 +1,4 @@
+DigiCert Global Root G2 : 914 bytes
+DigiCert Global Root CA : 947 bytes
+Microsoft RSA Root Certificate Authority 2017 : 1452 bytes
+
